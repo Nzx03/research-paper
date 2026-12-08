@@ -49,3 +49,25 @@ class PositionalEncoding(nn.Module):
         return self.dropout(x)
 
 # result(final input to the transformer(encoder/decoder)) = token embedding + postional encoding (adding vector not concatenating them)
+
+class LayerNormalization(nn.Module):
+
+    def __init__(self, features: int, eps:float=1e-6) -> None: #eps= so that it doesn't become zero
+        super().__init__()
+        self.eps = eps #to avoid division by zero or extremely small denominators
+        self.alpha = nn.Parameter(torch.ones(features))#(control the scale)
+         # alpha is a learnable parameter ( cause multiplying by 1 doesnt change anythin initially), during training these get updated through backpropagation
+        self.bias = nn.Parameter(torch.zeros(features)) # bias is a learnable parameter
+         #control the shift
+    def forward(self, x):
+        # x: (batch, seq_len, hidden_size)
+         # Keep the dimension for broadcasting = keepdim=True
+        mean = x.mean(dim = -1, keepdim = True) # (batch, seq_len, 1)  
+        # Keep the dimension for broadcasting
+        var = x.var(dim=-1, keepdim=True, correction=0) # (batch, seq_len, 1)  #by default uses Bessel's correction,correction=1 (means divide by N-1 not N)
+        # eps is to prevent dividing by zero or when std is very small
+        #normalize
+        x_normalized = (x - mean) / torch.sqrt(var + self.eps)
+
+        # Apply learnable scale and shift
+        return self.alpha * x_normalized + self.bias
