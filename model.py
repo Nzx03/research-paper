@@ -114,6 +114,7 @@ class MultiHeadAttentionBlock(nn.Module):
         # Just apply the formula from the paper
         # (batch, h, seq_len, d_k) --> (batch, h, seq_len, seq_len)
         attention_scores = (query @ key.transpose(-2, -1)) / math.sqrt(d_k) #@= matrix multiplication in pytorch
+        #calculating similiarity between query and key
         if mask is not None:
             # Write a very low value (indicating -inf) to the positions where mask == 0
             attention_scores.masked_fill_(mask == 0, -1e9)  
@@ -129,7 +130,7 @@ class MultiHeadAttentionBlock(nn.Module):
         key = self.w_k(k) # (batch, seq_len, d_model) --> (batch, seq_len, d_model)
         value = self.w_v(v) # (batch, seq_len, d_model) --> (batch, seq_len, d_model)
 
-        # (batch, seq_len, d_model) --> (batch, seq_len, h, d_k) --> (batch, h, seq_len, d_k)
+        # (batch, seq_len, d_model) --> (batch, seq_len, h, d_k) --> (after transpose)(batch, h, seq_len, d_k)
         #eg. (2,4,512) --> (2,4,8,64)-->
         query = query.view(query.shape[0],
                             query.shape[1], 
@@ -154,8 +155,42 @@ class MultiHeadAttentionBlock(nn.Module):
         # Combine all the heads together
         # (batch, h, seq_len, d_k) --> (batch, seq_len, h, d_k) --> (batch, seq_len, d_model)
         x = x.transpose(1, 2).contiguous().view(x.shape[0], -1, self.h * self.d_k)
-
+        #contiguous is used as transpose changes the tensor's memory layout andnext might not work with thatr
         # Multiply by Wo
         # (batch, seq_len, d_model) --> (batch, seq_len, d_model)  
         return self.w_o(x)
 
+class ResidualConnection(nn.Module):
+    
+        def __init__(self, features: int, dropout: float) -> None:
+            super().__init__()
+            self.dropout = nn.Dropout(dropout)
+            self.norm = LayerNormalization(features)
+    
+        def forward(self, x, sublayer):
+            return x + self.dropout(sublayer(self.norm(x)))  #add and norm
+
+class EncoderBlock(nn.Module):
+
+    def __init__(self, features: int, self_attention_block: MultiHeadAttentionBlock, feed_forward_block: FeedForwardBlock, dropout: float) -> None:
+        super().__init__()
+        self.self_attention_block = self_attention_block
+        self.feed_forward_block = feed_forward_block
+        self.residual_connections = nn.ModuleList([ResidualConnection(features, dropout) for _ in range(2)])
+
+    def forward(self, x, src_mask): #src_mask for input of encoder (prevent attention to paddign tokens) 
+        x = self.residual_connections[0](x, lambda x: self.self_attention_block(x, x, x, src_mask)) #for self-attention
+        x = self.residual_connections[1](x, self.feed_forward_block)# for feed forward
+        return x
+
+class Encoder(nn.Module):
+
+    def __init__(self, features: int, layers: nn.ModuleList) -> None:
+        super().__init__()
+        self.layers = layers
+        self.norm = LayerNormalization(features)
+
+    def forward(self, x, mask):
+        for layer in self.layers:
+            x = layer(x, mask)
+        return self.norm(x)
